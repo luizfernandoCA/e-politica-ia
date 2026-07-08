@@ -166,7 +166,10 @@ Pesquise na web (notícias + redes sociais + dados oficiais) e entregue TODAS as
         model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
         max_tokens: 14000,
         system: systemPrompt,
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 10 }],
+        // max_uses 6: com 10 buscas a geração passava de 200s (limite da função:
+        // 300s) e o usuário via "falha de conexão". 6 buscas cobrem as 4 frentes
+        // do prompt e mantêm a resposta dentro de ~2-3 min.
+        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 }],
         messages: [{ role: 'user', content: userPrompt }]
       })
     }, 280000);

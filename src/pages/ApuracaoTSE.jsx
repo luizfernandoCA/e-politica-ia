@@ -59,6 +59,18 @@ function readCampaignParams() {
   }
 }
 
+// Comparação de nomes tolerante a acentos/caixa (TSE grava em caixa alta).
+function normalizeName(s) {
+  return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim();
+}
+
+function matchesCandidate(c, target) {
+  return (
+    normalizeName(c.candidate_urn_name).includes(target) ||
+    normalizeName(c.candidate_name).includes(target)
+  );
+}
+
 function downloadCsv(filename, candidates) {
   const headers = [
     'colocacao',
@@ -94,15 +106,27 @@ export default function ApuracaoTSE() {
   // disputa cargo estadual/federal (2026), essa apuração é só CONTEXTO do
   // município — não a candidatura dele. Nesse caso, abrimos no Coeficiente.
   const isMunicipalCargo = ['prefeito', 'vereador'].includes((params?.role || '').toLowerCase());
-  const [activeTab, setActiveTab] = useState(isMunicipalCargo ? 'coligacao' : 'coeficiente');
+  // "Cargo já disputado" do Ajustar Campanha: se foi Prefeito/Vereador, a
+  // apuração abre na ÚLTIMA CAMPANHA do candidato — é ela que serve de
+  // comparativo, não a corrida de Prefeito por default.
+  const previousMunicipalRole =
+    ['Prefeito', 'Vereador'].find(
+      (c) => c.toLowerCase() === (params?.previousRole || '').toLowerCase()
+    ) || null;
+  const [activeTab, setActiveTab] = useState(
+    isMunicipalCargo ? 'coligacao' : previousMunicipalRole ? 'comparar' : 'coeficiente'
+  );
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [year, setYear] = useState(2024);
-  // Para a apuração municipal de contexto, usa cargo municipal válido.
-  const [role, setRole] = useState(params?.role || 'Prefeito');
+  // Corrida municipal exibida: o próprio cargo (se municipal), senão a última
+  // campanha configurada no Ajustar Campanha, senão Prefeito (contexto).
+  const [role, setRole] = useState(
+    isMunicipalCargo ? params.role : previousMunicipalRole || 'Prefeito'
+  );
 
-  const city = params?.city || (isMunicipalCargo ? 'PORTO VELHO' : '');
+  const city = params?.city || (isMunicipalCargo || previousMunicipalRole ? 'PORTO VELHO' : '');
 
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -115,9 +139,11 @@ export default function ApuracaoTSE() {
     setLoading(true);
     setError(null);
     // Para apuração TSE 2024/2020 só temos cargos municipais. Se o usuário disputa
-    // cargo estadual+ em 2026, buscamos a apuração de Prefeito como CONTEXTO do município
-    // — o TabCoeficiente já recebe o role real e calcula a projeção 2026 corretamente.
-    const roleForApuracao = ['Prefeito','Vereador'].includes(role) ? role : 'Prefeito';
+    // cargo estadual+ em 2026, buscamos a última campanha dele (previousRole do
+    // Ajustar Campanha) — só sem esse histórico caímos em Prefeito (contexto).
+    const roleForApuracao = ['Prefeito', 'Vereador'].includes(role)
+      ? role
+      : previousMunicipalRole || 'Prefeito';
     const url = `/api/tse-apuracao?city=${encodeURIComponent(city)}&role=${roleForApuracao}&year=${year}`;
     fetch(url)
       .then((res) => res.json())
@@ -135,7 +161,7 @@ export default function ApuracaoTSE() {
     return () => {
       cancelled = true;
     };
-  }, [year, role, city, reloadKey]);
+  }, [year, role, city, reloadKey, previousMunicipalRole]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const loadData = () => setReloadKey((k) => k + 1);
@@ -170,13 +196,9 @@ export default function ApuracaoTSE() {
   // -------------------------------------------------------------- desempenho
   const selectedCandidate = useMemo(() => {
     if (!data?.candidates || !params?.candidateName) return null;
-    const target = params.candidateName.toUpperCase();
+    const target = normalizeName(params.candidateName);
     return (
-      data.candidates.find(
-        (c) =>
-          c.candidate_urn_name?.toUpperCase().includes(target) ||
-          c.candidate_name?.toUpperCase().includes(target)
-      ) ||
+      data.candidates.find((c) => matchesCandidate(c, target)) ||
       // Fallback: o mais votado
       data.candidates[0]
     );
@@ -227,13 +249,11 @@ export default function ApuracaoTSE() {
             <option value={2024}>2024 · 1º Turno</option>
             <option value={2020}>2020 · 1º Turno</option>
           </select>
+          {/* Só existem apurações municipais (2024/2020); cargos de 2026 não
+              têm corrida para exibir — a projeção deles fica no Coeficiente. */}
           <select value={role} onChange={(e) => setRole(e.target.value)} style={selectStyle}>
             <option value="Prefeito">Prefeito</option>
             <option value="Vereador">Vereador</option>
-            <option value="Deputado Estadual">Deputado Estadual</option>
-            <option value="Deputado Federal">Deputado Federal</option>
-            <option value="Senador">Senador</option>
-            <option value="Governador">Governador</option>
           </select>
           <button onClick={loadData} disabled={loading} style={refreshBtnStyle}>
             <RefreshCw size={14} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
@@ -251,7 +271,13 @@ export default function ApuracaoTSE() {
         >
           <strong style={{ color: 'var(--accent-yellow)' }}>⚠️ Candidatura 2026: {params?.candidateName ? `${params.candidateName} · ` : ''}{params?.role}/{params?.state || 'BR'}</strong>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-gray)', margin: '0.4rem 0 0', lineHeight: 1.5 }}>
-            A eleição geral de 2026 ocorre em outubro — ainda <strong>não há apuração</strong>. A apuração oficial de {year} mostrada abaixo é a <strong>última eleição MUNICIPAL de {city}</strong> (contexto), <strong>não</strong> a candidatura deste candidato. Para a projeção de 2026, use a aba <strong>Coeficiente</strong>.
+            A eleição geral de 2026 ocorre em outubro — ainda <strong>não há apuração</strong>.{' '}
+            {previousMunicipalRole && role === previousMunicipalRole ? (
+              <>A apuração de {year} abaixo é a <strong>última campanha do candidato ({role} · {city})</strong>, conforme o cargo já disputado em <strong>Ajustar Campanha</strong> — use-a como base comparativa.</>
+            ) : (
+              <>A apuração oficial de {year} mostrada abaixo é a <strong>última eleição MUNICIPAL de {city}</strong> (contexto), <strong>não</strong> a candidatura deste candidato.</>
+            )}{' '}
+            Para a projeção de 2026, use a aba <strong>Coeficiente</strong>.
           </p>
         </section>
       )}
@@ -343,10 +369,16 @@ export default function ApuracaoTSE() {
           {activeTab === 'comparar' && (
             // key força re-mount quando troca cargo/ano (evita useEffect+setState
             // que dispara warning do React 19 sobre cascading renders).
-            <TabComparar key={`${role}-${year}`} candidates={data.candidates} />
+            <TabComparar
+              key={`${role}-${year}`}
+              candidates={data.candidates}
+              campaignCandidateName={params?.candidateName}
+            />
           )}
           {activeTab === 'coeficiente' && (
-            <TabCoeficiente role={role} data={data} />
+            // O Coeficiente projeta a candidatura REAL de 2026 (params.role),
+            // não a corrida municipal exibida acima.
+            <TabCoeficiente role={isMunicipalCargo ? role : params?.role || role} data={data} />
           )}
           {activeTab === 'ia' && <TabIA city={data.municipality?.name} role={role} />}
           {activeTab === 'relatorio' && (
@@ -842,18 +874,26 @@ function TabCoeficiente({ role, data }) {
   );
 }
 
-function TabComparar({ candidates }) {
-  // Sugere os 3 mais votados como pré-seleção
-  const top3 = useMemo(
-    () =>
-      [...candidates]
-        .sort((a, b) => (a.candidate_seq ?? 9999) - (b.candidate_seq ?? 9999))
-        .slice(0, 3)
+function TabComparar({ candidates, campaignCandidateName }) {
+  // Pré-seleção guiada pelo Ajustar Campanha: se o candidato configurado
+  // disputou ESTA corrida (sua última campanha), compara ele + vizinhos de
+  // colocação. Se não disputou, começa vazio — nada de top-3 irrelevante.
+  const { initialSelection, ownSq } = useMemo(() => {
+    const target = normalizeName(campaignCandidateName);
+    const ranked = [...candidates].sort(
+      (a, b) => (a.candidate_seq ?? 9999) - (b.candidate_seq ?? 9999)
+    );
+    const i = target ? ranked.findIndex((c) => matchesCandidate(c, target)) : -1;
+    if (i === -1) return { initialSelection: [], ownSq: null };
+    return {
+      initialSelection: [ranked[i], ranked[i - 1], ranked[i + 1]]
+        .filter(Boolean)
         .map((c) => c.candidate_sq),
-    [candidates]
-  );
+      ownSq: ranked[i].candidate_sq
+    };
+  }, [candidates, campaignCandidateName]);
 
-  const [selected, setSelected] = useState(top3);
+  const [selected, setSelected] = useState(initialSelection);
 
   const selectedData = useMemo(
     () => selected.map((sq) => candidates.find((c) => c.candidate_sq === sq)).filter(Boolean),
@@ -949,7 +989,12 @@ function TabComparar({ candidates }) {
 
       {/* Comparativo em cards */}
       {selectedData.length === 0 ? (
-        <p style={{ color: 'var(--text-gray)' }}>Selecione ao menos um candidato.</p>
+        <p style={{ color: 'var(--text-gray)' }}>
+          {campaignCandidateName
+            ? 'O candidato configurado em Ajustar Campanha não disputou esta corrida. '
+            : 'Nenhum candidato selecionado. '}
+          Use <strong>+ adicionar</strong> para escolher quem comparar.
+        </p>
       ) : (
         <div
           style={{
@@ -960,6 +1005,7 @@ function TabComparar({ candidates }) {
         >
           {selectedData.map((c) => {
             const isLeader = (c.candidate_votes ?? 0) === maxVotes && maxVotes > 0;
+            const isOwn = ownSq != null && c.candidate_sq === ownSq;
             const pctNoTotal =
               totalVotosSelecionados > 0
                 ? (((c.candidate_votes ?? 0) / totalVotosSelecionados) * 100).toFixed(1)
@@ -973,10 +1019,29 @@ function TabComparar({ candidates }) {
                   borderRadius: 'var(--radius-md)',
                   border: isLeader
                     ? '2px solid var(--accent-green)'
-                    : '1px solid var(--border-gray)',
+                    : isOwn
+                      ? '2px solid var(--accent-blue-bright)'
+                      : '1px solid var(--border-gray)',
                   position: 'relative'
                 }}
               >
+                {isOwn && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '-12px',
+                      right: '12px',
+                      background: 'var(--accent-blue-bright)',
+                      color: '#FFFFFF',
+                      padding: '2px 10px',
+                      borderRadius: '100px',
+                      fontSize: '0.7rem',
+                      fontWeight: 700
+                    }}
+                  >
+                    Sua campanha
+                  </span>
+                )}
                 {isLeader && (
                   <span
                     style={{

@@ -60,7 +60,16 @@ function fmtPct(n, d = 2) {
 export default function Reports() {
   const params = readCampaignParams();
   const city = params?.city || '';
-  const role = params?.role || 'Vereador';
+  // A apuração 2024 é municipal. Se o cargo 2026 não é municipal, o relatório
+  // usa a ÚLTIMA CAMPANHA do candidato (previousRole do Ajustar Campanha) —
+  // nunca a corrida de Prefeito com o mais votado como fallback (mascarava
+  // outro candidato, ex.: Mariana Carvalho, como se fosse a campanha do usuário).
+  const isMunicipalCargo = ['prefeito', 'vereador'].includes((params?.role || '').toLowerCase());
+  const previousMunicipalRole =
+    ['Prefeito', 'Vereador'].find(
+      (c) => c.toLowerCase() === (params?.previousRole || '').toLowerCase()
+    ) || null;
+  const role = isMunicipalCargo ? params.role : previousMunicipalRole || 'Prefeito';
   const candidateHint = params?.candidateName || '';
 
   const [apuracao, setApuracao] = useState(null);

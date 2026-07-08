@@ -228,8 +228,13 @@ export default function Consultoria() {
               <div>
                 <label htmlFor="cs-role">Cargo pretendido</label>
                 <select id="cs-role" className="cs-input" value={form.role} onChange={setField('role')}>
+                  <option value="" disabled>Selecione o cargo…</option>
                   <option value="Prefeito">Prefeito(a)</option>
                   <option value="Vereador">Vereador(a)</option>
+                  <option value="Deputado Estadual">Deputado(a) Estadual</option>
+                  <option value="Deputado Federal">Deputado(a) Federal</option>
+                  <option value="Senador">Senador(a)</option>
+                  <option value="Governador">Governador(a)</option>
                 </select>
               </div>
               <div>
@@ -301,7 +306,10 @@ export default function Consultoria() {
         <section className="cs-loading">
           <div className="cs-loading-orb"><Phase size={28} /></div>
           <p className="cs-loading-text">{PHASES[phase].label}</p>
-          <span className="cs-loading-note">Pesquisando fontes reais — isso pode levar até um minuto.</span>
+          <span className="cs-loading-note">
+            Pesquisando fontes reais na web — isso normalmente leva de <strong>2 a 4 minutos</strong>.
+            Mantenha esta página aberta até o relatório aparecer.
+          </span>
         </section>
       )}
 
